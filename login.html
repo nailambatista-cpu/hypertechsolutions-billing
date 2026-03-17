@@ -449,94 +449,99 @@
   </div>
 
 <script>
-  // ============= DEFAULT USERS =============
-  // Format: { username, password, role }
-  // Stored in localStorage as 'ht_users'
-
-  const DEFAULT_USERS = [
-    { username: 'admin',     password: 'hypertech2025', role: 'admin' },
-    { username: 'facturador', password: 'factura123',   role: 'user'  }
-  ];
+  // ============= SUPABASE CONFIG =============
+  const SB_URL = 'https://bmufsdiyzwzziqybxkmm.supabase.co';
+  const SB_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImJtdWZzZGl5end6emlxeWJ4a21tIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzM3NzYzNzIsImV4cCI6MjA4OTM1MjM3Mn0.4ghJefL9VbC8G88z_J8CxzwSpgTbuRjR2vKbCro8tgs';
   const MASTER_KEY = 'HYPER#MASTER2025';
 
-  function getUsers() {
-    const stored = localStorage.getItem('ht_users');
-    if (!stored) {
-      localStorage.setItem('ht_users', JSON.stringify(DEFAULT_USERS));
-      return DEFAULT_USERS;
-    }
-    return JSON.parse(stored);
+  async function findUser(username, password) {
+    try {
+      const res = await fetch(
+        `${SB_URL}/rest/v1/users?username=eq.${encodeURIComponent(username)}&password=eq.${encodeURIComponent(password)}&limit=1`,
+        { headers: { 'apikey': SB_KEY, 'Authorization': 'Bearer ' + SB_KEY } }
+      );
+      if (!res.ok) return null;
+      const rows = await res.json();
+      return rows[0] || null;
+    } catch(e) { return null; }
   }
 
-  function saveUsers(users) {
-    localStorage.setItem('ht_users', JSON.stringify(users));
+  async function fetchUsers() {
+    try {
+      const res = await fetch(`${SB_URL}/rest/v1/users?order=username.asc`,
+        { headers: { 'apikey': SB_KEY, 'Authorization': 'Bearer ' + SB_KEY } });
+      return res.ok ? await res.json() : [];
+    } catch(e) { return []; }
+  }
+
+  async function updatePassword(username, newPass) {
+    try {
+      const res = await fetch(
+        `${SB_URL}/rest/v1/users?username=eq.${encodeURIComponent(username)}`,
+        {
+          method: 'PATCH',
+          headers: { 'apikey': SB_KEY, 'Authorization': 'Bearer ' + SB_KEY, 'Content-Type': 'application/json', 'Prefer': 'return=minimal' },
+          body: JSON.stringify({ password: newPass })
+        }
+      );
+      return res.ok;
+    } catch(e) { return false; }
   }
 
   // Pre-fill remembered user
-  window.onload = () => {
+  window.onload = async () => {
     const remembered = localStorage.getItem('ht_remembered');
     if (remembered) {
       document.getElementById('login-user').value = remembered;
       document.getElementById('remember-me').checked = true;
     }
-    // Check if already logged in
     const session = sessionStorage.getItem('ht_session');
-    if (session) {
-      window.location.href = 'index.html';
-    }
-    // Populate user select in change password
-    populateCpUsers();
+    if (session) { window.location.href = 'index.html'; return; }
+    await populateCpUsers();
   };
 
-  function populateCpUsers() {
+  async function populateCpUsers() {
     const sel = document.getElementById('cp-user-select');
     if (!sel) return;
+    sel.innerHTML = '<option>Cargando...</option>';
+    const users = await fetchUsers();
     sel.innerHTML = '';
-    getUsers().forEach(u => {
+    users.forEach(u => {
       const opt = document.createElement('option');
       opt.value = u.username;
       opt.textContent = u.username + ' (' + u.role + ')';
       sel.appendChild(opt);
     });
+    if (!users.length) sel.innerHTML = '<option value="admin">admin</option>';
   }
 
   // ============= LOGIN =============
-  function doLogin() {
+  async function doLogin() {
     const username = document.getElementById('login-user').value.trim();
     const password = document.getElementById('login-pass').value;
     const remember = document.getElementById('remember-me').checked;
 
     hideMessages();
 
-    if (!username || !password) {
-      showError('Complete todos los campos.');
-      return;
-    }
+    if (!username || !password) { showError('Complete todos los campos.'); return; }
 
     const btn = document.getElementById('btn-login');
     btn.classList.add('loading');
     btn.textContent = ' Verificando...';
 
-    setTimeout(() => {
-      const users = getUsers();
-      const user  = users.find(u => u.username === username && u.password === password);
+    const user = await findUser(username, password);
 
-      if (user) {
-        // Save session
-        sessionStorage.setItem('ht_session', JSON.stringify({ username: user.username, role: user.role, loginTime: new Date().toISOString() }));
-        if (remember) {
-          localStorage.setItem('ht_remembered', username);
-        } else {
-          localStorage.removeItem('ht_remembered');
-        }
-        showSuccess();
-        setTimeout(() => { window.location.href = 'index.html'; }, 1200);
-      } else {
-        btn.classList.remove('loading');
-        btn.textContent = 'Ingresar al Sistema';
-        showError('Usuario o contraseña incorrectos.');
-      }
-    }, 800);
+    if (user) {
+      sessionStorage.setItem('ht_session', JSON.stringify({ username: user.username, role: user.role, loginTime: new Date().toISOString() }));
+      if (remember) localStorage.setItem('ht_remembered', username);
+      else localStorage.removeItem('ht_remembered');
+      showSuccess();
+      setTimeout(() => { window.location.href = 'index.html'; }, 1200);
+    } else {
+      btn.classList.remove('loading');
+      btn.textContent = 'Ingresar al Sistema';
+      showError('Usuario o contraseña incorrectos.');
+    }
   }
 
   // Enter key support
@@ -581,7 +586,7 @@
     document.getElementById('cp-success').style.display = 'none';
   }
 
-  function doChangePass() {
+  async function doChangePass() {
     const master   = document.getElementById('cp-master').value;
     const username = document.getElementById('cp-user-select').value;
     const newPass  = document.getElementById('cp-new-pass').value;
@@ -592,29 +597,26 @@
     sucEl.style.display = 'none';
 
     if (master !== MASTER_KEY) {
-      errEl.textContent    = 'Clave maestra incorrecta.';
-      errEl.style.display  = 'block';
-      return;
+      errEl.textContent = 'Clave maestra incorrecta.';
+      errEl.style.display = 'block'; return;
     }
     if (!newPass || newPass.length < 6) {
-      errEl.textContent    = 'La contraseña debe tener al menos 6 caracteres.';
-      errEl.style.display  = 'block';
-      return;
+      errEl.textContent = 'La contraseña debe tener al menos 6 caracteres.';
+      errEl.style.display = 'block'; return;
     }
     if (newPass !== confirm) {
-      errEl.textContent    = 'Las contraseñas no coinciden.';
-      errEl.style.display  = 'block';
-      return;
+      errEl.textContent = 'Las contraseñas no coinciden.';
+      errEl.style.display = 'block'; return;
     }
 
-    const users = getUsers();
-    const idx   = users.findIndex(u => u.username === username);
-    if (idx >= 0) {
-      users[idx].password = newPass;
-      saveUsers(users);
-      sucEl.textContent   = '✅ Contraseña actualizada correctamente.';
+    const ok = await updatePassword(username, newPass);
+    if (ok) {
+      sucEl.textContent = '✅ Contraseña actualizada correctamente.';
       sucEl.style.display = 'block';
       setTimeout(closeChangePass, 2000);
+    } else {
+      errEl.textContent = 'Error al actualizar. Intente de nuevo.';
+      errEl.style.display = 'block';
     }
   }
 </script>
